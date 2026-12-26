@@ -1,6 +1,7 @@
 import itertools, json, math, sys
 import numpy as np, pandas as pd
 import spyalgo as sa, ml
+from walkforward import folds, win
 
 TRAIN, TEST = 250, 63
 RISK = sa.Risk()
@@ -34,32 +35,22 @@ def score(eng, f):
     m = sa.metrics(eng, f)
     return m["sharpe"] if m["trades"] >= 25 else -9
 
-def window(f, d0, d1):
-    return f[(f["date"] >= days[d0]) & (f["date"] < days[min(d1, len(days) - 1) if d1 < len(days) else len(days) - 1] if d1 < len(days) else f["date"] <= days[-1])]
-
-def win(f, d0, d1):
-    m = (f["date"] >= days[d0])
-    if d1 < len(days):
-        m &= f["date"] < days[d1]
-    return f[m]
-
-folds = []
 stitched = {}
 chosen_log = {}
 for strat, grid in GRIDS.items():
     sig_parts, rows = [], []
-    for s in range(oos_start, len(days), TEST):
+    for s in folds(len(days), TRAIN, TEST):
         best, best_sc = None, -1e9
         for p in combos(grid):
             om = p["or_minutes"]
             f = feats(om)
-            tr = win(f, s - TRAIN, s - 1)
+            tr = win(f, days, s - TRAIN, s - 1)
             sig = sa.STRATEGIES[strat](tr, **p)
             sc = score(sa.Engine(None, RISK).run(tr, sig), tr)
             if sc > best_sc:
                 best, best_sc = p, sc
         f = feats(best["or_minutes"])
-        te = win(f, s, s + TEST)
+        te = win(f, days, s, s + TEST)
         sig_parts.append((te, sa.STRATEGIES[strat](te, **best)))
         rows.append(dict(start=str(days[s].date()), train_sharpe=round(best_sc, 2), **best))
     chosen_log[strat] = rows
