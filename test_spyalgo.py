@@ -6,6 +6,7 @@ import pandas as pd
 
 import ml
 import spyalgo as sa
+from test_walkforward import WalkForwardTest
 
 TZ = sa.TZ
 
