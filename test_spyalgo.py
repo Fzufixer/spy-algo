@@ -189,6 +189,43 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(full.trades), len(resumed.trades))
 
 
+class MetricsTests(unittest.TestCase):
+    def equity_path(self, balances):
+        eng = sa.Engine(risk=sa.Risk(initial_equity=100.0))
+        dates = pd.bdate_range("2024-03-01", periods=len(balances))
+        eng.eod = dict(zip(dates.strftime("%Y-%m-%d"), balances))
+        return eng, pd.DataFrame({"date": dates})
+
+    def test_flat_equity_has_zero_return_and_no_drawdown(self):
+        eng, frame = self.equity_path([100, 100, 100])
+        np.testing.assert_array_equal(sa.daily_returns(eng, frame), [0, 0, 0])
+        m = sa.metrics(eng, frame)
+        for key in ("total_return", "cagr", "max_drawdown", "sharpe", "sortino"):
+            self.assertEqual(m[key], 0.0, key)
+        self.assertTrue(math.isnan(m["calmar"]))
+
+    def test_all_negative_returns_use_sample_volatility(self):
+        eng, frame = self.equity_path([90, 72, 64.8])
+        expected = np.array([-0.1, -0.2, -0.1])
+        np.testing.assert_allclose(sa.daily_returns(eng, frame), expected)
+        m = sa.metrics(eng, frame)
+        ratio = expected.mean() / expected.std(ddof=1) * math.sqrt(252)
+        self.assertAlmostEqual(m["total_return"], -0.352)
+        self.assertAlmostEqual(m["sharpe"], ratio)
+        self.assertAlmostEqual(m["sortino"], ratio)
+
+    def test_drawdown_is_measured_from_the_peak_even_after_recovery(self):
+        eng, frame = self.equity_path([100, 120, 90, 126])
+        m = sa.metrics(eng, frame)
+        self.assertAlmostEqual(m["max_drawdown"], -0.25)
+        self.assertAlmostEqual(m["total_return"], 0.26)
+
+    def test_missing_close_carries_forward_previous_equity(self):
+        eng, frame = self.equity_path([110, 110, 99])
+        del eng.eod["2024-03-04"]
+        np.testing.assert_allclose(sa.daily_returns(eng, frame), [0.1, 0, -0.1])
+
+
 class NullHypothesis(unittest.TestCase):
 
     def test_ml_auc_near_half_and_no_profit(self):
